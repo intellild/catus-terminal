@@ -1,0 +1,46 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "build.mjs",
+        "build.rs",
+        "index.cjs",
+        "index.d.cts",
+        "elements.d.ts",
+        "lynx.lib.json",
+        "cxx/**",
+        "src/**",
+        "scripts/rust-target.mjs",
+        "$TURBO_ROOT$/rstack.config.ts"
+      ],
+      "env": [
+        "BINDGEN_EXTRA_CLANG_ARGS*",
+        "CARGO_*",
+        "CC",
+        "CFLAGS",
+        "CMAKE_*",
+        "CXX",
+        "CXXFLAGS",
+        "DEVELOPER_DIR",
+        "LDFLAGS",
+        "LIBCLANG_PATH",
+        "MACOSX_DEPLOYMENT_TARGET",
+        "RUST*",
+        "SDKROOT"
+      ],
+      "passThroughEnv": ["CATUS_RUST_TARGET_DIR"],
+      "outputs": ["dist/**", "index.d.ts"]
+    },
+    "check:rust": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "test:napi": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    }
+  }
+}

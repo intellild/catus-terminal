@@ -10,6 +10,6 @@ build/
 *.log
 .DS_Store
 .idea
-tests/e2e/__screenshots__/
-docs/terminal-native-vsync.png
+apps/terminal/tests/e2e/__screenshots__/
+apps/terminal/docs/terminal-native-vsync.png
 *.tgz

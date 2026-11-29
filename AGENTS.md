@@ -1,26 +1,26 @@
-# Catus Terminal — Agent Guide
+# Catus — Agent Guide
 
 ## Documentation
 
 - Before working on Lynx or Lynxtron, read [llms.txt](https://lynxjs.org/llms.txt)
   and the relevant official documentation. Check installed SDK types for exact APIs.
-- See [README.md](README.md) for application behavior and
-  [native/README.md](native/README.md) for native architecture and interfaces.
+- See [apps/terminal/README.md](apps/terminal/README.md) for terminal application behavior and
+  [libs/terminal-native/README.md](libs/terminal-native/README.md) for native architecture and interfaces.
 - Before runtime debugging, load the official DevTool instructions:
-  `pnpm exec agent-lynx skills get lynx-devtool` (or call `agent-lynx` directly
+  `pnpm --filter @catus/terminal exec agent-lynx skills get lynx-devtool` (or call `agent-lynx` directly
   if it is on PATH). If the first connection finds no clients, restart the
   DevTool-enabled app and run `agent-lynx list-clients` again.
 
 ## Project Layout
 
-- `src/app/`: ReactLynx UI, shared UI components and Effect atom state.
-- `src/main/desktop/`: Node.js host, preload and configuration persistence.
-- `src/shared/` and `config/`: Shared schemas and bundled configuration defaults.
-- `locales/`: TOML translation resources; currently English only.
-- `native/`: Project-specific Rust/napi-rs crate with statically linked C++.
+- `apps/terminal/src/app/`: ReactLynx UI, shared UI components and Effect atom state.
+- `apps/terminal/src/main/desktop/`: Node.js host, preload and configuration persistence.
+- `apps/terminal/src/shared/` and `apps/terminal/config/`: Shared schemas and bundled configuration defaults.
+- `apps/terminal/locales/`: TOML translation resources; currently English only.
+- `libs/terminal-native/`: Project-specific Rust/napi-rs crate with statically linked C++.
   Terminal computation, text rendering and platform adapters are separate modules;
   C++ follows the same shared/platform split. Native views currently support macOS.
-- `tests/`: Runtime E2E, Node integration tests and fixtures. UI unit tests live
+- `apps/terminal/tests/`: Runtime E2E, Node integration tests and fixtures. UI unit tests live
   alongside the app.
 
 ## Development Conventions
@@ -31,7 +31,7 @@
   `components/tab-bar/`). `pnpm lint` enforces it with `unicorn/filename-case`;
   `__tests__` directories are exempt, but their files are still checked.
 
-### UI and State
+### Terminal UI and State
 
 - Use `@lynx-js/react`, Lynx elements and `bind*` events. Browser DOM/BOM APIs
   are unavailable; call preload capabilities through `NativeModules.nodejs.exposed`
@@ -64,7 +64,7 @@
   `tab-bar/index.tsx` stay Effect-free even when their interactive child only renders
   in BTS.
 - Compose layout and UI primitives through children, following shadcn conventions.
-  Business components use wrappers in `src/app/components/ui/`, including the
+  Business components use wrappers in `apps/terminal/src/app/components/ui/`, including the
   official Lynx UI Input and Popover, rather than importing Lynx UI directly.
 - Use `data-automation-id` for test locators. E2E uses `app.automation(id)`;
   keep host, tab and session IDs as business identifiers.
@@ -77,12 +77,12 @@
 - Validate configuration and save atomically. Rename an invalid existing
   config to a numbered `.bak` beside it, then write defaults; never discard it
   silently.
-- Put UI copy in `locales/en.toml` and use i18next interpolation/plurals. Resources
+- Put UI copy in `apps/terminal/locales/en.toml` and use i18next interpolation/plurals. Resources
   are compiled and initialized synchronously for both Lynx runtimes. Use
   `useTranslation()` in components so language changes rerender them; direct
   `i18n.t()` is for non-React logic. i18next v24 needs the Intl polyfill.
 
-### Native Code
+### Terminal Native Code
 
 - Keep terminal/grid computation independent of GPU and OS APIs. Platform-specific
   Rust and C++ code belongs in their respective `platform/` directories; only
@@ -138,9 +138,9 @@ Use pnpm and the Node.js versions declared in `package.json`.
 - E2E defaults to windowless mode with isolated configuration and a fake PTY.
   Close existing Catus apps first. macOS Metal and an awake display are required;
   locked-screen/displayless CI is not verified.
-- `pnpm build:native` only refreshes `native/dist`. `pnpm build` copies it to
-  `dist/desktop/.lynxtron/native/`, which is what the app and direct
-  `pnpm exec rstest` E2E runs load. After a native-only build, run `pnpm build`
+- `pnpm build:native` only refreshes `libs/terminal-native/dist`. `pnpm build` copies it to
+  `apps/terminal/dist/desktop/.lynxtron/native/`, which is what the app and direct
+  `pnpm --filter @catus/terminal exec rstest` E2E runs load. After a native-only build, run `pnpm build`
   (or use `pnpm test:e2e`, which does the full build) before trusting runtime
   results; otherwise the test exercises the previous binary.
 - A clean `pnpm dev` start logs no `snapshotPatchApply failed` / `Snapshot not found`.
@@ -148,4 +148,4 @@ Use pnpm and the Node.js versions declared in `package.json`.
   it into a BTS-only module and import it only from a `background-only` region.
 - Screenshot baselines remain gitignored until the UI stabilizes. Generate/update
   them explicitly with `pnpm test:e2e:update` and inspect the images; never update
-  baselines merely to hide a failure. Artifacts are under `.tmp/e2e/artifacts/`.
+  baselines merely to hide a failure. Artifacts are under `apps/terminal/.tmp/e2e/artifacts/`.
