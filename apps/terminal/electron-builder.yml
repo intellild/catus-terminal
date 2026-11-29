@@ -21,7 +21,8 @@ npmRebuild: false
 extraResources:
   - from: src/assets
     to: assets
-icon: lynxtron.png
+beforePack: ./scripts/generate-app-icon.mjs
+icon: .tmp/catus.png
 electronBranding:
   projectName: lynxtron
   productName: Lynxtron
