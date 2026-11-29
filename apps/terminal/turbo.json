@@ -1,0 +1,73 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "clean:desktop": {
+      "cache": false
+    },
+    "build:lynx": {
+      "dependsOn": ["^build", "clean:desktop"],
+      "env": ["CATUS_WEB"],
+      "outputs": ["output/bundle/lynx/**"]
+    },
+    "build": {
+      "dependsOn": ["build:lynx"],
+      "outputs": ["dist/desktop/**"]
+    },
+    "dev:prepare": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
+    "dev:lynx": {
+      "dependsOn": ["dev:prepare"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["*"]
+    },
+    "dev:ready": {
+      "dependsOn": ["dev:prepare"],
+      "cache": false
+    },
+    "dev": {
+      "dependsOn": ["dev:ready"],
+      "with": ["dev:lynx"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["*"]
+    },
+    "start": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["*"]
+    },
+    "package:desktop": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "build:web": {
+      "outputs": ["dist/web/**"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/libs/terminal-native/*.d.*"]
+    },
+    "dev:web": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["*"]
+    },
+    "tsc": {
+      "outputs": [".tmp/typecheck/**"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/libs/terminal-native/*.d.*", "$TURBO_ROOT$/rstack.config.ts"]
+    },
+    "test:ui": {},
+    "test:node": {},
+    "test:e2e": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "test": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    }
+  }
+}

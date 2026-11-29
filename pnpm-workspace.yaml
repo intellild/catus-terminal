@@ -1,13 +1,20 @@
 packages:
-  - native
-
-# Keep predev/prebuild compiling the native workspace before the JS bundles.
-enablePrePostScripts: true
+  - 'apps/*'
+  - 'libs/*'
 
 # Lynxtron builder's patch-package script addresses these from the project root.
 publicHoistPattern:
   - app-builder-lib
   - dmg-builder
+  - patch-package
+# Run its postinstall on fresh installs, since it patches those other packages.
+sideEffectsCache: false
+
+# ReactLynx's Rstest adapter imports Rsbuild from its own package scope.
+packageExtensions:
+  '@lynx-js/react@0.126.2':
+    dependencies:
+      '@rsbuild/core': 2.2.9
 
 onlyBuiltDependencies:
   - '@lynx-js/lynxtron'

@@ -5,12 +5,12 @@ const typeScriptFiles = ['**/*.{ts,tsx,mts,cts}'];
 const ignores = [
   '**/node_modules/**',
   '**/dist/**',
-  'output/**',
+  '**/output/**',
   '**/target/**',
-  'build/**',
-  '.tmp/**',
+  '**/build/**',
+  '**/.tmp/**',
   '.idea/**',
-  '.rstack/cache/**',
+  '**/.rstack/cache/**',
   '**/shared/third_party/**',
 ];
 
@@ -30,9 +30,9 @@ define.lint(({ js, ts }) => [
     languageOptions: {
       parserOptions: {
         project: [
-          './src/app/tsconfig.json',
-          './src/main/desktop/tsconfig.json',
-          './tsconfig.tools.json',
+          './apps/terminal/src/app/tsconfig.json',
+          './apps/terminal/src/main/desktop/tsconfig.json',
+          './apps/terminal/tsconfig.tools.json',
         ],
       },
     },

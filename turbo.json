@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/turbo/schema.json",
+  "cacheDir": ".turbo/cache",
+  "remoteCache": {
+    "enabled": false
+  },
+  "globalEnv": ["NODE_ENV", "npm_config_user_agent"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"]
+    },
+    "//#format:check": {},
+    "//#lint": {}
+  }
+}

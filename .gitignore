@@ -5,10 +5,11 @@ output/
 build/
 **/shared/third_party/
 .tmp/
+.turbo/
 .rstack/cache/
 *.log
 .DS_Store
 .idea
-tests/e2e/__screenshots__/
-docs/terminal-native-vsync.png
+/apps/terminal/config.json
+apps/terminal/tests/e2e/__screenshots__/
 *.tgz
