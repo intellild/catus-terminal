@@ -40,7 +40,7 @@
       "persistent": true,
       "passThroughEnv": ["*"]
     },
-    "pack": {
+    "package:desktop": {
       "dependsOn": ["build"],
       "cache": false,
       "passThroughEnv": ["*"]

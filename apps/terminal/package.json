@@ -15,7 +15,7 @@
     "build": "rsbuild build --environment desktop",
     "build:web": "cross-env CATUS_WEB=1 rspeedy build --environment web",
     "start": "lynxtron dist/desktop",
-    "pack": "lynxtron-builder --publish never",
+    "package:desktop": "lynxtron-builder --publish never",
     "tsc": "tsc --build tsconfig.json",
     "test": "rstest",
     "test:ui": "rstest run",
