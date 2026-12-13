@@ -15,6 +15,7 @@ use crate::{
 use super::Renderer;
 
 bitflags! {
+    #[derive(Debug, PartialEq, Eq)]
     struct FrameState: u8 {
         const DIRTY = 0b01;
         const SCHEDULED = 0b10;
@@ -86,7 +87,9 @@ impl Renderer {
 
     fn on_vsync(self: &Arc<Self>, target: i64) {
         if target <= 0 || !self.can_render() {
-            self.finish_frame(RenderOutcome::Idle);
+            // Preserve DIRTY for cancelled or backgrounded frames; request_frame_if_dirty
+            // will not reschedule while !can_render() or detached.
+            self.finish_frame(RenderOutcome::Retry);
             return;
         }
         if expired(target) {
@@ -130,5 +133,55 @@ impl Renderer {
         if FrameState::from_bits_retain(previous).contains(FrameState::DIRTY) {
             self.request_frame_if_dirty();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(renderer: &Renderer) -> FrameState {
+        FrameState::from_bits_retain(renderer.frame_state.load(Ordering::Acquire))
+    }
+
+    #[test]
+    fn cancelled_and_background_vsync_preserve_dirty_flag() {
+        let foreground = Arc::new(AtomicBool::new(false));
+        let renderer = Renderer::new(VsyncObserver::default(), Arc::clone(&foreground), None);
+        renderer.set_active(true);
+
+        // Simulate an in-flight VSync request that gets cancelled (target = 0)
+        // or arrives while backgrounded.
+        renderer
+            .frame_state
+            .store(FrameState::SCHEDULED.bits(), Ordering::Release);
+        renderer.on_vsync(0);
+        assert_eq!(state(&renderer), FrameState::DIRTY);
+
+        renderer
+            .frame_state
+            .store(FrameState::SCHEDULED.bits(), Ordering::Release);
+        renderer.on_vsync(i64::MAX);
+        assert_eq!(state(&renderer), FrameState::DIRTY);
+    }
+
+    #[test]
+    fn finish_frame_clears_dirty_on_idle_and_preserves_it_on_retry() {
+        let renderer = Renderer::new(
+            VsyncObserver::default(),
+            Arc::new(AtomicBool::new(false)),
+            None,
+        );
+        renderer
+            .frame_state
+            .store(FrameState::SCHEDULED.bits(), Ordering::Release);
+        renderer.finish_frame(RenderOutcome::Idle);
+        assert_eq!(state(&renderer), FrameState::empty());
+
+        renderer
+            .frame_state
+            .store(FrameState::SCHEDULED.bits(), Ordering::Release);
+        renderer.finish_frame(RenderOutcome::Retry);
+        assert_eq!(state(&renderer), FrameState::DIRTY);
     }
 }

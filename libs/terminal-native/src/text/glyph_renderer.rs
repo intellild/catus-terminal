@@ -17,6 +17,11 @@ pub(crate) enum TargetOrigin {
     BottomLeft,
 }
 
+pub(crate) struct PreparedGrid {
+    items: Vec<(Glyph, [f32; 16])>,
+    background: [u8; 3],
+}
+
 #[derive(Default)]
 pub struct GlyphRenderer {
     pub(crate) origin: TargetOrigin,
@@ -93,17 +98,16 @@ impl GlyphRenderer {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw_grid(
-        &mut self,
+    /// Rasterize missing glyphs into the shared atlas and build instance data
+    /// without touching the presentation surface.
+    pub(crate) fn prepare_grid(
+        &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
         shared: &mut SharedGlyphs,
         viewport: &Viewport,
         grid: &crate::terminal_core::grid::GridSnapshot,
-    ) -> Result<()> {
+    ) -> Result<PreparedGrid> {
         let pixels = viewport.font_pixels()?;
         let metrics = shared.cache.metrics(pixels)?;
         let ratio = viewport.pixel_ratio;
@@ -214,14 +218,30 @@ impl GlyphRenderer {
                 TargetOrigin::BottomLeft => 1.,
             };
         }
+        Ok(PreparedGrid {
+            items,
+            background: grid.background,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_prepared(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        shared: &mut SharedGlyphs,
+        prepared: PreparedGrid,
+    ) -> Result<()> {
         self.draw_items(
             device,
             queue,
             encoder,
             target,
             shared,
-            items,
-            grid.background,
+            prepared.items,
+            prepared.background,
         )
     }
 

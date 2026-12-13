@@ -6,7 +6,9 @@ use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::AnyObject, sel,
 };
 use objc2_app_kit::{
-    NSWindow, NSWindowDidChangeOcclusionStateNotification, NSWindowDidDeminiaturizeNotification,
+    NSWindow, NSWindowDidBecomeKeyNotification, NSWindowDidBecomeMainNotification,
+    NSWindowDidChangeBackingPropertiesNotification, NSWindowDidChangeOcclusionStateNotification,
+    NSWindowDidChangeScreenNotification, NSWindowDidDeminiaturizeNotification,
     NSWindowDidExposeNotification,
 };
 use objc2_foundation::{
@@ -80,6 +82,10 @@ impl WindowVisibility {
                 NSWindowDidChangeOcclusionStateNotification,
                 NSWindowDidDeminiaturizeNotification,
                 NSWindowDidExposeNotification,
+                NSWindowDidBecomeKeyNotification,
+                NSWindowDidBecomeMainNotification,
+                NSWindowDidChangeScreenNotification,
+                NSWindowDidChangeBackingPropertiesNotification,
             ]
         };
         for name in names {

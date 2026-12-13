@@ -1,7 +1,7 @@
 //! Rust ownership of the AppKit view, Metal layer and CEF-style OSR input route.
 use super::input_view::{InputEvent, InputState, InputView};
 use super::osr::OsrSurfaces;
-use super::terminal::ffi::{NativeMouseEvent, NativeViewHost};
+use super::terminal::ffi::NativeMouseEvent;
 use super::visibility::WindowVisibility;
 use crate::{
     binding::native_view::Handle,
@@ -19,7 +19,7 @@ use std::{
 };
 
 pub struct MacTerminalView {
-    host: NativeViewHost,
+    register_ime: Box<dyn Fn(usize, usize)>,
     input: Retained<InputView>,
     state: Rc<InputState>,
     layer: Retained<CAMetalLayer>,
@@ -36,23 +36,18 @@ pub struct MacTerminalView {
 /// Create the Rust-owned native terminal adapter.
 ///
 /// # Safety
-/// The host must lend live AppKit/Lynx handles and C function pointers with the
-/// declared signatures. Callbacks and the adapter must stay on the UI thread.
+/// `parent` must be either 0 or a live borrowed `NSView` on the UI thread.
+/// Callbacks and the adapter must stay on the UI thread.
 pub unsafe fn create_mac_terminal_view(
-    host: &NativeViewHost,
+    parent: usize,
+    request_focus: impl Fn() + 'static,
+    register_ime: impl Fn(usize, usize) + 'static,
     emit: impl Fn(InputEvent) -> Result<()> + 'static,
 ) -> Result<Box<MacTerminalView>> {
     let mtm =
         MainThreadMarker::new().context("Terminal NSView must be created on the UI thread")?;
-    let parent = unsafe { (host.parent as *const NSView).as_ref() };
-    let host = *host;
-    let state = InputState::new(parent, emit, move || {
-        if let Some(callback) = host.request_focus {
-            unsafe {
-                callback(host.native_view);
-            }
-        }
-    });
+    let parent = unsafe { (parent as *const NSView).as_ref() };
+    let state = InputState::new(parent, emit, request_focus);
     let input = InputView::new(mtm, state.clone());
     input.setHidden(true);
     let layer = CAMetalLayer::layer();
@@ -60,7 +55,7 @@ pub unsafe fn create_mac_terminal_view(
     input.setLayer(Some(&layer));
     input.setWantsLayer(true);
     Ok(Box::new(MacTerminalView {
-        host,
+        register_ime: Box::new(register_ime),
         input,
         visibility: WindowVisibility::new(Rc::downgrade(&state)),
         state,
@@ -218,11 +213,7 @@ impl MacTerminalView {
         }
     }
     fn register_ime(&self, handler: usize, opaque: usize) {
-        if let Some(callback) = self.host.register_ime {
-            unsafe {
-                callback(self.host.lynx_view, handler, opaque);
-            }
-        }
+        (self.register_ime)(handler, opaque);
     }
     pub fn blur(&self) {
         self.assert_ui();

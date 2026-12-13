@@ -20,14 +20,6 @@ pub(super) mod ffi {
         // OSR supplies 0; Rust derives click count from time and cell position.
         pub clicks: u8,
     }
-    #[derive(Clone, Copy)]
-    pub struct NativeViewHost {
-        pub parent: usize,
-        pub lynx_view: usize,
-        pub native_view: usize,
-        pub request_focus: Option<unsafe extern "C" fn(usize)>,
-        pub register_ime: Option<unsafe extern "C" fn(usize, usize, usize)>,
-    }
 }
 
 /// Render the session into the view's CAMetalLayer and present the drawable.

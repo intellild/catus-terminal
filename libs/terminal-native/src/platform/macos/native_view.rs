@@ -1,44 +1,46 @@
 //! Lynx/AppKit host adaptation; the shared element never handles OS pointers.
 use super::input_view::InputEvent;
-use super::terminal::ffi::{NativeMouseEvent, NativeViewHost};
+use super::terminal::ffi::NativeMouseEvent;
 use super::view::{MacTerminalView, create_mac_terminal_view};
 use crate::native_terminal_view::NativeTerminalView;
 use crate::{
-    binding::native_view::{Handle, MotionEvent, RawView, Target},
+    binding::native_view::{Handle, MotionEvent, Target},
     binding::types::{MotionKind, SignalKind},
     binding::{extension::LynxView, host},
     renderer::{PreparedFrame, RenderOutcome},
 };
 use anyhow::Result;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 pub(crate) fn create_terminal_platform(
-    view: usize,
-    handle: &Handle,
+    lynx_view: Arc<AtomicUsize>,
+    handle: Handle,
     target: Target<NativeTerminalView>,
 ) -> Result<Box<MacTerminalView>> {
-    let view = view as *mut LynxView;
+    let raw_view = lynx_view.load(Ordering::Acquire) as *mut LynxView;
     // SAFETY: Native view factories run on UI while their Lynx view is alive.
+    let parent = if raw_view.is_null() {
+        std::ptr::null_mut()
+    } else {
+        unsafe { host::native_window(raw_view) }
+    };
     unsafe {
         create_mac_terminal_view(
-            &NativeViewHost {
-                parent: host::native_window(view) as usize,
-                lynx_view: view as usize,
-                native_view: handle.as_ptr()?.as_ptr() as usize,
-                request_focus: Some(request_focus),
-                register_ime: Some(register_ime),
+            parent as usize,
+            move || {
+                let _ = handle.request_focus();
+            },
+            move |handler, opaque| {
+                let view = lynx_view.load(Ordering::Acquire) as *mut LynxView;
+                if !view.is_null() {
+                    host::register_ime_handler(view, handler as *mut _, opaque as *mut _);
+                }
             },
             move |event| target.dispatch(|element| element.platform_event(event)),
         )
-    }
-}
-unsafe extern "C" fn request_focus(view: usize) {
-    unsafe {
-        host::request_native_focus(view as *mut RawView);
-    }
-}
-unsafe extern "C" fn register_ime(view: usize, handler: usize, opaque: usize) {
-    unsafe {
-        host::register_ime_handler(view as *mut LynxView, handler as *mut _, opaque as *mut _);
     }
 }
 impl MacTerminalView {
@@ -91,11 +93,15 @@ impl MacTerminalView {
 
 impl NativeTerminalView {
     fn platform_event(&self, event: InputEvent) -> Result<()> {
+        if matches!(event, InputEvent::Redraw) {
+            self.invalidate_frame();
+            return Ok(());
+        }
         let Ok(session) = self.session() else {
             return Ok(());
         };
         match event {
-            InputEvent::Redraw => self.invalidate_frame(),
+            InputEvent::Redraw => unreachable!(),
             InputEvent::Preedit(text) => self.set_preedit(text),
             InputEvent::Text(text) => session.write(text.into_bytes())?,
             InputEvent::Paste(text) => session.paste(&text)?,
