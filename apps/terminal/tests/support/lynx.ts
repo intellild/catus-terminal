@@ -454,9 +454,10 @@ export class LynxApp {
         return undefined;
       }
       const { computedStyle } = await this.cdp<{
-        computedStyle: { name: string; value: string }[];
+        computedStyle?: { name: string; value: string }[];
       }>('CSS.getComputedStyleForNode', { nodeId: node.nodeId });
       if (
+        !computedStyle ||
         computedStyle.some(
           ({ name, value }) =>
             (name === 'visibility' && value === 'hidden') ||
@@ -465,9 +466,12 @@ export class LynxApp {
       ) {
         return undefined;
       }
-      const { model } = await this.cdp<{ model: { content: number[] } }>('DOM.getBoxModel', {
+      const { model } = await this.cdp<{ model?: { content?: number[] } }>('DOM.getBoxModel', {
         nodeId: node.nodeId,
       });
+      if (!model?.content) {
+        return undefined;
+      }
       const xs = model.content.filter((_, index) => index % 2 === 0);
       const ys = model.content.filter((_, index) => index % 2 === 1);
       if (Math.max(...xs) <= Math.min(...xs) || Math.max(...ys) <= Math.min(...ys)) {
