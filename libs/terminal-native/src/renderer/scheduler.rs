@@ -86,10 +86,17 @@ impl Renderer {
     }
 
     fn on_vsync(self: &Arc<Self>, target: i64) {
-        if target <= 0 || !self.can_render() {
-            // Preserve DIRTY for cancelled or backgrounded frames; request_frame_if_dirty
-            // will not reschedule while !can_render() or detached.
+        if !self.can_render() {
+            // Preserve DIRTY for backgrounded or inactive frames;
+            // request_frame_if_dirty will not reschedule while !can_render().
             self.finish_frame(RenderOutcome::Retry);
+            return;
+        }
+        if target <= 0 {
+            // Cancelled by the host or a stale observer: requeue only if an
+            // update already set DIRTY so synchronous BTS cancellations cannot
+            // recurse unboundedly before detach clears the observer.
+            self.finish_frame(RenderOutcome::Idle);
             return;
         }
         if expired(target) {
@@ -145,13 +152,13 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_and_background_vsync_preserve_dirty_flag() {
+    fn background_vsync_preserves_dirty_flag() {
         let foreground = Arc::new(AtomicBool::new(false));
         let renderer = Renderer::new(VsyncObserver::default(), Arc::clone(&foreground), None);
         renderer.set_active(true);
 
-        // Simulate an in-flight VSync request that gets cancelled (target = 0)
-        // or arrives while backgrounded.
+        // Simulate an in-flight VSync request that arrives or is cancelled
+        // while backgrounded (!can_render()).
         renderer
             .frame_state
             .store(FrameState::SCHEDULED.bits(), Ordering::Release);
@@ -162,6 +169,30 @@ mod tests {
             .frame_state
             .store(FrameState::SCHEDULED.bits(), Ordering::Release);
         renderer.on_vsync(i64::MAX);
+        assert_eq!(state(&renderer), FrameState::DIRTY);
+    }
+
+    #[test]
+    fn cancelled_vsync_while_active_finishes_idle_without_requeuing() {
+        let foreground = Arc::new(AtomicBool::new(true));
+        let renderer = Renderer::new(VsyncObserver::default(), Arc::clone(&foreground), None);
+        renderer.active.store(true, Ordering::Release);
+
+        // Without a concurrent update, cancellation clears SCHEDULED without
+        // setting DIRTY so synchronous host cancellations cannot recurse.
+        renderer
+            .frame_state
+            .store(FrameState::SCHEDULED.bits(), Ordering::Release);
+        renderer.on_vsync(0);
+        assert_eq!(state(&renderer), FrameState::empty());
+
+        // If an update already marked DIRTY while the cancelled request was in
+        // flight, DIRTY is preserved when the observer is detached.
+        renderer.frame_state.store(
+            (FrameState::SCHEDULED | FrameState::DIRTY).bits(),
+            Ordering::Release,
+        );
+        renderer.on_vsync(0);
         assert_eq!(state(&renderer), FrameState::DIRTY);
     }
 
