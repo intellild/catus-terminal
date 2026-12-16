@@ -48,6 +48,8 @@ pub(crate) fn build_views(package_root: &Path, out_dir: &Path) -> Result<()> {
         "cargo:rustc-cdylib-link-arg=-Wl,-force_load,{}",
         cpp_build.join("lib/libcatus_native.a").display()
     );
+    // Unit-test binaries run without a Lynx host; leave unused C ABI symbols unresolved.
+    println!("cargo:rustc-link-arg=-Wl,-undefined,dynamic_lookup");
     for framework in [
         "AppKit",
         "CoreGraphics",

@@ -163,6 +163,7 @@ macro_rules! lifecycle {
                 ffi::lynx_extension_module_bind_runtime_attach(raw, Some(runtime_attach::<T>));
                 ffi::lynx_extension_module_bind_runtime_detach(raw, Some(runtime_detach::<T>));
                 ffi::lynx_extension_module_bind_runtime_ready(raw, Some(runtime_ready::<T>));
+                ffi::lynx_extension_module_bind_on_destroy(raw, Some(destroy::<T>));
             }
         }
     };
@@ -173,7 +174,18 @@ lifecycle! {
     runtime_init => on_runtime_init, lynx_extension_module_bind_runtime_init;
     enter_foreground => on_enter_foreground, lynx_extension_module_bind_enter_foreground;
     enter_background => on_enter_background, lynx_extension_module_bind_enter_background;
-    destroy => on_destroy, lynx_extension_module_bind_on_destroy;
+}
+
+unsafe extern "C" fn destroy<T: Extension>(raw: *mut RawModule) {
+    // SAFETY: The host calls this only for the module bound to T.
+    unsafe {
+        dispatch::<T>(raw, |extension| {
+            if let Some(vsync) = extension.vsync() {
+                vsync.shutdown();
+            }
+            extension.on_destroy();
+        });
+    }
 }
 
 unsafe extern "C" fn view_create<T: Extension>(raw: *mut RawModule, view: *mut LynxView) {

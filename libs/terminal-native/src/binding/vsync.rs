@@ -8,20 +8,31 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     ptr,
     sync::{
-        Arc,
-        atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
 };
 
 type RawModule = ffi::lynx_extension_module_t;
 type RawObserver = ffi::lynx_vsync_observer_t;
 
+const MIN_FRAME_PERIOD_NS: i128 = 4_000_000;
+const MAX_FRAME_PERIOD_NS: i128 = 50_000_000;
+
+struct State {
+    module: *mut RawModule,
+    observer: *mut RawObserver,
+    /// Bumped on every attach/detach/shutdown so queued start tasks cannot use
+    /// a stale observer.
+    epoch: u64,
+}
+
+// SAFETY: Raw Lynx pointers are only dereferenced on their owning threads
+// (module while synchronized with shutdown; observer on BTS while epoch matches).
+unsafe impl Send for State {}
+
 struct Inner {
-    module: AtomicPtr<RawModule>,
-    observer: AtomicPtr<RawObserver>,
-    /// Bumped on every attach/detach so queued start tasks cannot use a stale
-    /// observer.
-    epoch: AtomicU64,
+    state: Mutex<State>,
     next_id: AtomicUsize,
 }
 
@@ -42,9 +53,11 @@ impl Default for VsyncObserver {
     fn default() -> Self {
         Self {
             inner: Arc::new(Inner {
-                module: AtomicPtr::new(ptr::null_mut()),
-                observer: AtomicPtr::new(ptr::null_mut()),
-                epoch: AtomicU64::new(0),
+                state: Mutex::new(State {
+                    module: ptr::null_mut(),
+                    observer: ptr::null_mut(),
+                    epoch: 0,
+                }),
                 next_id: AtomicUsize::new(1),
             }),
         }
@@ -53,51 +66,60 @@ impl Default for VsyncObserver {
 
 impl VsyncObserver {
     pub(super) fn set_module(&self, module: *mut RawModule) {
-        self.inner.module.store(module, Ordering::Release);
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.module = module;
     }
 
     pub(super) fn attach(&self, observer: *mut RawObserver) {
-        self.inner.epoch.fetch_add(1, Ordering::AcqRel);
-        self.inner.observer.store(observer, Ordering::Release);
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.epoch = state.epoch.wrapping_add(1);
+        state.observer = observer;
     }
 
     pub(super) fn detach(&self) {
-        self.inner.epoch.fetch_add(1, Ordering::AcqRel);
-        self.inner
-            .observer
-            .store(ptr::null_mut(), Ordering::Release);
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.epoch = state.epoch.wrapping_add(1);
+        state.observer = ptr::null_mut();
     }
 
     pub(super) fn shutdown(&self) {
-        self.inner.epoch.fetch_add(1, Ordering::AcqRel);
-        self.inner
-            .observer
-            .store(ptr::null_mut(), Ordering::Release);
-        self.inner.module.store(ptr::null_mut(), Ordering::Release);
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.epoch = state.epoch.wrapping_add(1);
+        state.observer = ptr::null_mut();
+        state.module = ptr::null_mut();
     }
 
     /// Request one callback on the next VSync. The callback runs on BTS.
     /// Returns `false` when the runtime is detached.
     pub fn request_animation_frame(&self, callback: impl Fn(i64) + Send + Sync + 'static) -> bool {
-        let module = self.inner.module.load(Ordering::Acquire);
-        let observer = self.inner.observer.load(Ordering::Acquire);
-        if module.is_null() || observer.is_null() {
+        let state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.module.is_null() || state.observer.is_null() {
             return false;
         }
+        let module = state.module;
+        let observer = state.observer;
+        let epoch = state.epoch;
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let request = Box::new(Request {
             inner: Arc::clone(&self.inner),
             observer,
-            epoch: self.inner.epoch.load(Ordering::Acquire),
-            id: self.inner.next_id.fetch_add(1, Ordering::Relaxed),
+            epoch,
+            id,
             callback: Box::new(callback),
         });
         let data = Box::into_raw(request) as *mut c_void;
-        // SAFETY: module is live until the extension finalizer, and the request
-        // is owned by the start task until the host callback takes it.
-        unsafe {
-            if ffi::lynx_extension_module_is_running_on_bts_thread(module) {
+        // SAFETY: Holding `state` prevents `on_destroy`/`finalize` from clearing
+        // and releasing `module` while `is_running_on_bts_thread` / `post_task_to_runtime`
+        // use it. When already on BTS, drop the lock before calling `start_request`
+        // so synchronous host hooks cannot deadlock on re-entry.
+        let on_bts = unsafe { ffi::lynx_extension_module_is_running_on_bts_thread(module) };
+        if on_bts {
+            drop(state);
+            unsafe {
                 start_request(data);
-            } else {
+            }
+        } else {
+            unsafe {
                 post_task_to_runtime(module, start_request, data);
             }
         }
@@ -130,31 +152,121 @@ unsafe extern "C" fn start_request(data: *mut c_void) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: every path that schedules start_request transfers one Box.
         let request = unsafe { Box::from_raw(data.cast::<Request>()) };
-        let observer = request.inner.observer.load(Ordering::Acquire);
-        if observer.is_null()
-            || observer != request.observer
-            || request.inner.epoch.load(Ordering::Acquire) != request.epoch
-        {
+        let observer = {
+            let state = request
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if state.observer.is_null()
+                || state.observer != request.observer
+                || state.epoch != request.epoch
+            {
+                ptr::null_mut()
+            } else {
+                state.observer
+            }
+        };
+        if observer.is_null() {
             // Release the renderer's in-flight request just as a host cancellation does.
             (request.callback)(0);
             return;
         }
         let id = request.id;
         let data = Box::into_raw(request) as *mut c_void;
-        // SAFETY: the observer still matches the epoch captured at request time.
+        // SAFETY: the observer still matches the epoch captured at request time on BTS.
         unsafe {
             ffi::lynx_vsync_observer_request_animation_frame(observer, id, Some(on_frame), data);
         }
     }));
 }
 
-unsafe extern "C" fn on_frame(data: *mut c_void, _start: i64, target: i64) {
+fn normalize_deadline(start: i64, target: i64, now: i64) -> i64 {
+    if target <= 0 || start <= 0 || target <= start {
+        return target;
+    }
+    let period =
+        (i128::from(target) - i128::from(start)).clamp(MIN_FRAME_PERIOD_NS, MAX_FRAME_PERIOD_NS);
+    let min_headroom = period / 2;
+    let remaining = i128::from(target) - i128::from(now);
+    if remaining >= min_headroom {
+        return target;
+    }
+    // On macOS ProMotion, CADisplayLink callbacks frequently arrive near or
+    // slightly past `targetTimestamp` when paused/resumed per one-shot request.
+    // Advance along the display's VSync grid to the next reachable target so
+    // frames are not dropped in a livelock; genuine UI-thread stalls still
+    // expire after posting to the main queue.
+    let deficit = min_headroom - remaining;
+    let steps = (deficit - 1) / period + 1;
+    (i128::from(target) + steps * period).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
+unsafe extern "C" fn on_frame(data: *mut c_void, start: i64, target: i64) {
     if data.is_null() {
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: the host invokes this once per request with its user_data.
         let request = unsafe { Box::from_raw(data.cast::<Request>()) };
-        (request.callback)(target);
+        let deadline = normalize_deadline(start, target, crate::platform::monotonic_now_ns());
+        (request.callback)(deadline);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_deadline;
+
+    #[test]
+    fn preserves_in_budget_targets_for_120hz_and_60hz() {
+        let period_120 = 8_333_333;
+        let start = 4_664_431_794_377_208;
+        let target = start + period_120;
+        assert_eq!(normalize_deadline(start, target, start + 100_000), target);
+        assert_eq!(
+            normalize_deadline(start, target, target - period_120 / 2),
+            target
+        );
+
+        let period_60 = 16_666_667;
+        let target_60 = start + period_60;
+        assert_eq!(
+            normalize_deadline(start, target_60, start + 1_000_000),
+            target_60
+        );
+    }
+
+    #[test]
+    fn advances_late_display_link_callbacks_along_vsync_grid() {
+        let period = 8_333_333;
+        let start = 4_664_439_440_253_000;
+        let target = start + period;
+
+        // Arriving 39µs before target or 17µs past target (observed on macOS 120Hz ProMotion).
+        for now in [target - 39_000, target, target + 17_000] {
+            let deadline = normalize_deadline(start, target, now);
+            assert_eq!(deadline, target + period);
+            let remaining = deadline - now;
+            assert!(remaining >= period / 2 && remaining < period + period / 2);
+        }
+
+        // Arriving multiple VSync periods late advances by whole periods.
+        let very_late = target + 2 * period + 1_000_000;
+        let deadline = normalize_deadline(start, target, very_late);
+        assert_eq!(deadline, target + 3 * period);
+        assert!(deadline - very_late >= period / 2);
+    }
+
+    #[test]
+    fn passes_through_cancellations_invalid_intervals_and_extremes() {
+        assert_eq!(normalize_deadline(0, 0, 1_000_000), 0);
+        assert_eq!(normalize_deadline(0, 1, 1_000_000), 1);
+        assert_eq!(normalize_deadline(100, 100, 50), 100);
+        assert_eq!(normalize_deadline(100, 50, 50), 50);
+        assert_eq!(
+            normalize_deadline(i64::MAX - 8_333_333, i64::MAX, i64::MAX),
+            i64::MAX
+        );
+    }
 }

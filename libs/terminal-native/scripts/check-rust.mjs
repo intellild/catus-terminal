@@ -15,6 +15,15 @@ for (const args of [
     '-D',
     'warnings',
   ],
+  [
+    'test',
+    '--locked',
+    '--manifest-path',
+    `${rustRoot}/Cargo.toml`,
+    '--target-dir',
+    rustTarget,
+    '--lib',
+  ],
 ]) {
   const result = spawnSync('cargo', args, { stdio: 'inherit' });
   if (result.error) {

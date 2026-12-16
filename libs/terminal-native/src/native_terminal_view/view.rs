@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use std::{
     cell::{Cell, RefCell},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
@@ -25,13 +25,17 @@ use super::{NativeTerminalView, state::State};
 impl ViewFactory for NativeTerminalView {
     type Context = TerminalExtension;
     fn create(handle: Handle, target: Target<Self>, extension: &TerminalExtension) -> Result<Self> {
-        let view = *extension.lynx_view.get().context("Missing Lynx view")?;
+        ensure!(
+            extension.lynx_view.load(Ordering::Acquire) != 0,
+            "Missing Lynx view"
+        );
         let renderer = Renderer::new(
             extension.vsync.clone(),
             Arc::clone(&extension.foreground),
             Some(target.clone()),
         );
-        let platform = create_terminal_platform(view, &handle, target)?;
+        let platform =
+            create_terminal_platform(Arc::clone(&extension.lynx_view), handle.clone(), target)?;
         Ok(Self {
             resume_task: Cell::default(),
             handle,
@@ -146,8 +150,8 @@ impl NativeTerminalView {
     }
 
     fn update_frames(&self, state: &State) {
-        self.renderer
-            .set_active(state.attached && state.id != 0 && self.viewport.get().is_some());
+        let active = state.attached && state.id != 0 && self.viewport.get().is_some();
+        self.renderer.set_active(active);
     }
     fn focus(&self) -> Result<()> {
         self.handle.request_focus()?;
